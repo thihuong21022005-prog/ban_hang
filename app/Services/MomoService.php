@@ -9,22 +9,43 @@ use Illuminate\Support\Facades\Log;
 
 class MomoService
 {
+    /**
+     * Tạo yêu cầu thanh toán MoMo
+     */
     public function createPayment(Order $order, PaymentTransaction $transaction): array
     {
-        $endpoint = config('services.momo.endpoint') ?: env('MOMO_ENDPOINT', 'https://test-payment.momo.vn/v2/gateway/api/create');
-        $partnerCode = config('services.momo.partner_code') ?: env('MOMO_PARTNER_CODE', '');
-        $accessKey = config('services.momo.access_key') ?: env('MOMO_ACCESS_KEY', '');
-        $secretKey = config('services.momo.secret_key') ?: env('MOMO_SECRET_KEY', '');
+        $config = config('services.momo', []);
+
+        $endpoint = $config['endpoint'] ?? env('MOMO_ENDPOINT', 'https://test-payment.momo.vn/v2/gateway/api/create');
+        $partnerCode = $config['partner_code'] ?? env('MOMO_PARTNER_CODE', '');
+        $accessKey = $config['access_key'] ?? env('MOMO_ACCESS_KEY', '');
+        $secretKey = $config['secret_key'] ?? env('MOMO_SECRET_KEY', '');
+        $requestType = $config['request_type'] ?? env('MOMO_REQUEST_TYPE', 'captureWallet');
+
+        if (empty($partnerCode) || empty($accessKey) || empty($secretKey)) {
+            Log::error('MoMo configuration missing');
+            return ['message' => 'Thiếu cấu hình thanh toán MoMo.'];
+        }
+
+        $baseUrl = rtrim(config('app.url', 'https://ban-hang-nnm3.onrender.com'), '/');
+
+        try {
+            $redirectPath = route('user.payment.momo.callback', [], false);
+            $ipnPath = route('payment.momo.ipn', [], false);
+
+            $redirectUrl = $baseUrl . '/' . ltrim($redirectPath, '/');
+            $ipnUrl = $baseUrl . '/' . ltrim($ipnPath, '/');
+        } catch (\Throwable $e) {
+            Log::error('MoMo route configuration error', ['error' => $e->getMessage()]);
+            return ['message' => 'Không tìm thấy route callback hoặc IPN MoMo.'];
+        }
 
         $orderInfo = 'Thanh toan don hang #' . $order->id;
         $amount = (string) ((int) $order->total_price);
-        $orderId = $order->id . $transaction->id . time();
-        $redirectUrl = config('services.momo.redirect_url') ?: route('user.payment.momo.callback');
-        $ipnUrl = config('services.momo.ipn_url') ?: route('payment.momo.ipn');
-        $extraData = (string) $order->id;
-        $requestId = (string) time();
 
-        $requestType = config('services.momo.request_type') ?: env('MOMO_REQUEST_TYPE', 'captureWallet');
+        $orderId = $order->id . '_' . $transaction->id . '_' . bin2hex(random_bytes(5));
+        $requestId = (string) (now()->timestamp . $transaction->id);
+        $extraData = (string) $order->id;
 
         $rawHash = 'accessKey=' . $accessKey .
             '&amount=' . $amount .
@@ -36,6 +57,8 @@ class MomoService
             '&redirectUrl=' . $redirectUrl .
             '&requestId=' . $requestId .
             '&requestType=' . $requestType;
+
+        $signature = hash_hmac('sha256', $rawHash, $secretKey);
 
         $data = [
             'partnerCode' => $partnerCode,
@@ -50,7 +73,7 @@ class MomoService
             'lang'        => 'vi',
             'extraData'   => $extraData,
             'requestType' => $requestType,
-            'signature'   => hash_hmac('sha256', $rawHash, $secretKey),
+            'signature'   => $signature,
         ];
 
         $transaction->update([
@@ -59,29 +82,26 @@ class MomoService
         ]);
 
         try {
-            $payloadJson = json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            $payloadJson = json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
 
             $ch = curl_init($endpoint);
-            
-            $headers = [
-                'Content-Type: application/json; charset=UTF-8',
-                'Content-Length: ' . strlen($payloadJson),
-                'Accept: application/json, text/plain, */*',
-                'Accept-Language: vi-VN,vi;q=0.9,en-US;q=0.8,en;q=0.7',
-                'User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-                'Origin: https://ban-hang-nnm3.onrender.com',
-                'Referer: https://ban-hang-nnm3.onrender.com/',
-            ];
+
+            if ($ch === false) {
+                throw new \RuntimeException('Không thể khởi tạo kết nối cURL.');
+            }
 
             $curlOptions = [
                 CURLOPT_POST           => true,
                 CURLOPT_POSTFIELDS     => $payloadJson,
                 CURLOPT_RETURNTRANSFER => true,
-                CURLOPT_SSL_VERIFYPEER => false,
-                CURLOPT_SSL_VERIFYHOST => false,
-                CURLOPT_TIMEOUT        => 20,
-                CURLOPT_HTTP_VERSION   => CURL_HTTP_VERSION_1_1, // Ép dùng HTTP 1.1 tránh Nginx WAF từ chối
-                CURLOPT_HTTPHEADER     => $headers,
+                CURLOPT_SSL_VERIFYPEER => true,
+                CURLOPT_SSL_VERIFYHOST => 2,
+                CURLOPT_CONNECTTIMEOUT => 10,
+                CURLOPT_TIMEOUT        => 30,
+                CURLOPT_HTTPHEADER     => [
+                    'Content-Type: application/json; charset=UTF-8',
+                    'Accept: application/json',
+                ],
             ];
 
             $proxy = env('MOMO_PROXY');
@@ -96,42 +116,71 @@ class MomoService
             $curlError = curl_error($ch);
             curl_close($ch);
 
+            if ($responseBody === false) {
+                throw new \RuntimeException('cURL error: ' . $curlError);
+            }
+
             $result = json_decode($responseBody, true);
 
-            if (!is_array($result) || !isset($result['payUrl'])) {
-                Log::error('MoMo raw response', [
-                    'status'       => $httpCode,
+            if (!is_array($result)) {
+                Log::error('MoMo invalid response', [
+                    'http_code'    => $httpCode,
                     'curl_error'   => $curlError,
-                    'body'         => $responseBody,
+                    'body'         => substr($responseBody, 0, 2000),
                     'endpoint'     => $endpoint,
                     'partner_code' => $partnerCode,
                     'request_type' => $requestType,
                 ]);
+
+                $result = ['message' => 'MoMo HTTP ' . $httpCode . ': ' . strip_tags($responseBody)];
             }
 
-            if (!is_array($result)) {
-                $result = ['message' => 'MoMo HTTP ' . $httpCode . ' (không phải JSON): ' . strip_tags($responseBody)];
+            if ($httpCode < 200 || $httpCode >= 300) {
+                Log::error('MoMo HTTP request failed', [
+                    'http_code'        => $httpCode,
+                    'order_id'         => $order->id,
+                    'gateway_order_id' => $orderId,
+                    'message'          => $result['message'] ?? null,
+                ]);
+            }
+
+            if (isset($result['resultCode']) && (string) $result['resultCode'] !== '0') {
+                Log::warning('MoMo payment rejected', [
+                    'resultCode' => $result['resultCode'],
+                    'message'    => $result['message'] ?? null,
+                    'order_id'   => $order->id,
+                ]);
             }
         } catch (\Throwable $e) {
-            Log::error('MoMo HTTP Exception:', ['error' => $e->getMessage()]);
-            $result = ['message' => 'Lỗi kết nối MoMo HTTP: ' . $e->getMessage()];
+            Log::error('MoMo Create Payment Exception', [
+                'order_id' => $order->id,
+                'error'    => $e->getMessage(),
+            ]);
+
+            $result = ['message' => 'Lỗi kết nối MoMo: ' . $e->getMessage()];
         }
 
         $transaction->update([
             'response_payload' => $result,
             'result_code'      => isset($result['resultCode']) ? (int) $result['resultCode'] : null,
             'message'          => $result['message'] ?? null,
-            'status'           => isset($result['payUrl']) ? 'initiated' : 'failed',
+            'status'           => !empty($result['payUrl']) ? 'initiated' : 'failed',
         ]);
 
         return $result;
     }
 
+    /**
+     * Kiểm tra thanh toán thành công
+     */
     public function isSuccessful(array $payload): bool
     {
         return (string) ($payload['resultCode'] ?? '') === '0';
     }
 
+    /**
+     * Đánh dấu thanh toán thành công
+     */
     public function markPaid(PaymentTransaction $transaction, array $payload): void
     {
         $transaction->update([
@@ -144,6 +193,9 @@ class MomoService
         ]);
     }
 
+    /**
+     * Đánh dấu thanh toán thất bại
+     */
     public function markFailed(PaymentTransaction $transaction, array $payload): void
     {
         $transaction->update([
@@ -155,19 +207,26 @@ class MomoService
         ]);
     }
 
-   public function isValidSuccessfulResponse(array $payload): bool
-{
-    return $this->isValidResponse($payload) && $this->isSuccessful($payload);
-}
+    /**
+     * Kiểm tra phản hồi thành công và chữ ký hợp lệ
+     */
+    public function isValidSuccessfulResponse(array $payload): bool
+    {
+        return $this->isValidResponse($payload) && $this->isSuccessful($payload);
+    }
 
+    /**
+     * Xác minh chữ ký phản hồi MoMo
+     */
     public function isValidResponse(array $payload): bool
     {
         if (!isset($payload['signature'])) {
             return false;
         }
 
-        $accessKey = config('services.momo.access_key') ?: env('MOMO_ACCESS_KEY', '');
-        $secretKey = config('services.momo.secret_key') ?: env('MOMO_SECRET_KEY', '');
+        $config = config('services.momo', []);
+        $accessKey = $config['access_key'] ?? env('MOMO_ACCESS_KEY', '');
+        $secretKey = $config['secret_key'] ?? env('MOMO_SECRET_KEY', '');
 
         $rawHash = 'accessKey=' . $accessKey .
             '&amount=' . ($payload['amount'] ?? '') .
@@ -183,12 +242,14 @@ class MomoService
             '&resultCode=' . ($payload['resultCode'] ?? '') .
             '&transId=' . ($payload['transId'] ?? '');
 
-        return hash_equals(
-            hash_hmac('sha256', $rawHash, $secretKey),
-            (string) $payload['signature']
-        );
+        $expectedSignature = hash_hmac('sha256', $rawHash, $secretKey);
+
+        return hash_equals($expectedSignature, (string) $payload['signature']);
     }
 
+    /**
+     * Lấy ID đơn hàng từ extraData
+     */
     public function orderId(array $payload): ?int
     {
         $orderId = $payload['extraData'] ?? null;

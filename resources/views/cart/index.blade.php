@@ -34,7 +34,7 @@
                                         
                                         <div>
                                             <div class="fw-bold text-dark">{{ $details['name'] }}</div>
-                                            <!-- BỔ SUNG: HIỂN THỊ KÍCH THƯỚC / SIZE CHỌN -->
+                                            <!-- HIỂN THỊ KÍCH THƯỚC / SIZE CHỌN -->
                                             <span class="badge bg-light text-primary border mt-1">
                                                 Size: <strong>{{ $details['dimension'] ?? 'Mặc định' }}</strong>
                                             </span>
@@ -51,13 +51,16 @@
                                     {{ number_format($details['price'] * $details['quantity'], 0, ',', '.') }} VNĐ
                                 </td>
                                 <td class="text-center">
-                                    <!-- NÚT XÓA SẢN PHẨM -->
-                                    <a href="{{ route('user.cart.remove', $cartKey) }}" 
-                                       class="btn btn-outline-danger btn-sm rounded-circle" 
-                                       onclick="return confirm('Bạn có chắc chắn muốn xóa sản phẩm này khỏi giỏ hàng?')"
-                                       title="Xóa khỏi giỏ hàng">
-                                        ✕
-                                    </a>
+                                    <!-- NÚT XÓA SẢN PHẨM CHUẨN FORM POST -->
+                                    <form action="{{ route('user.cart.remove', $cartKey) }}" method="POST" class="d-inline" onsubmit="return confirm('Bạn có chắc chắn muốn xóa sản phẩm này khỏi giỏ hàng?')">
+                                        @csrf
+                                        <button type="submit" 
+                                                class="btn btn-outline-danger btn-sm rounded-circle d-inline-flex align-items-center justify-content-center" 
+                                                style="width: 32px; height: 32px;"
+                                                title="Xóa khỏi giỏ hàng">
+                                            ✕
+                                        </button>
+                                    </form>
                                 </td>
                             </tr>
                         @endforeach

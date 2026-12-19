@@ -5,6 +5,7 @@ use Illuminate\Foundation\Auth\EmailVerificationRequest;
 use Illuminate\Http\Request;
 
 use App\Http\Controllers\Auth\AuthController;
+use App\Http\Controllers\ChatbotController;
 use App\Http\Controllers\Admin\AdminController;
 use App\Http\Controllers\Admin\CategoryController;
 use App\Http\Controllers\Admin\FurnitureController;
@@ -30,6 +31,11 @@ use App\Models\Furniture;
 // Webhook & Callback bên thứ 3 (MoMo / GHN)
 Route::post('/payment/momo/ipn', [MomoController::class, 'ipn'])->name('payment.momo.ipn');
 Route::get('/payment/momo/callback', [MomoController::class, 'callback'])->name('user.payment.momo.callback');
+
+// Chatbot AI (Khách vãng lai & khách đã đăng nhập đều dùng được)
+Route::post('/chatbot/ask', [ChatbotController::class, 'ask'])
+    ->middleware('throttle:20,1')
+    ->name('chatbot.ask');
 
 // Xem trang chủ & sản phẩm công khai (Đã thêm eager load variants & category)
 Route::get('/', function () {
