@@ -7,6 +7,7 @@ use Illuminate\Http\Request;
 use App\Models\Message;
 use App\Models\User;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
 
 class ChatController extends Controller
 {
@@ -17,7 +18,6 @@ class ChatController extends Controller
     {
         $adminId = Auth::id();
 
-        // Tìm tất cả ID của người dùng có tương tác với admin
         $userIds = Message::where('receiver_id', $adminId)
             ->orWhere('sender_id', $adminId)
             ->orderBy('created_at', 'desc')
@@ -28,7 +28,6 @@ class ChatController extends Controller
             ->unique()
             ->toArray();
 
-        // Lấy thông tin chi tiết các User đó
         return User::whereIn('id', $userIds)
             ->where('id', '!=', $adminId)
             ->select('id', 'name')
@@ -69,6 +68,9 @@ class ChatController extends Controller
             'content'     => $request->message,
             'is_read'     => true,
         ]);
+
+        // Đánh dấu Admin đang tiếp quản hội thoại này trong 30 phút (tạm tắt AI tự trả lời)
+        Cache::put("chat_admin_active_{$request->user_id}", true, now()->addMinutes(30));
 
         return response()->json($message);
     }

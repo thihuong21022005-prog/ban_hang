@@ -15,19 +15,38 @@ class ChatbotController extends Controller
             'message' => 'required|string|max:1000',
         ]);
 
-        $apiKey = env('GEMINI_API_KEY');
-        $model  = env('GEMINI_MODEL', 'gemini-3.5-flash-lite');
-
-        if (empty($apiKey)) {
+        if (empty(env('GEMINI_API_KEY'))) {
             return response()->json([
                 'reply' => 'Chatbot chưa được cấu hình API key. Vui lòng thêm GEMINI_API_KEY trên server.'
             ], 500);
         }
 
+        $reply = self::generateReply($data['message']);
+
+        if ($reply === null) {
+            return response()->json([
+                'reply' => 'Xin lỗi, trợ lý AI đang tạm bận. Bạn thử lại sau ít phút nhé!'
+            ], 502);
+        }
+
+        return response()->json(['reply' => $reply]);
+    }
+
+    /**
+     * Hàm dùng chung cho cả Chatbot nổi và tự động trả lời trong Livechat
+     */
+    public static function generateReply(string $userMessage, string $prefix = ''): ?string
+    {
+        $apiKey = env('GEMINI_API_KEY');
+        $model  = env('GEMINI_MODEL', 'gemini-3.5-flash-lite');
+
+        if (empty($apiKey)) {
+            return null;
+        }
+
         $endpoint = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent";
 
         try {
-            // Lấy danh sách sản phẩm kèm kích thước (variants)
             $products = Furniture::with('variants')
                 ->select('id', 'name', 'price', 'quantity')
                 ->limit(30)
@@ -72,7 +91,7 @@ Chỉ tư vấn dựa trên danh sách sản phẩm thực tế dưới đây, k
 {$products}
 
 Nếu khách hỏi về chính sách giao hàng, thanh toán: shop hỗ trợ giao qua GHN và thanh toán COD hoặc MoMo.
-Nếu khách hỏi vượt ngoài thông tin có sẵn, hãy hướng dẫn khách liên hệ mục "Tin nhắn hỗ trợ".
+Nếu khách hỏi vượt ngoài thông tin có sẵn, hãy báo khách chờ nhân viên hỗ trợ kiểm tra thêm.
 PROMPT;
 
             $response = Http::timeout(20)
@@ -87,7 +106,7 @@ PROMPT;
                     'contents' => [
                         [
                             'role'  => 'user',
-                            'parts' => [['text' => $data['message']]],
+                            'parts' => [['text' => $userMessage]],
                         ],
                     ],
                 ]);
@@ -97,22 +116,18 @@ PROMPT;
                     'status' => $response->status(),
                     'body'   => $response->body(),
                 ]);
-
-                return response()->json([
-                    'reply' => 'Xin lỗi, trợ lý AI đang tạm bận. Bạn thử lại sau ít phút nhé!'
-                ], 502);
+                return null;
             }
 
-            $reply = $response->json('candidates.0.content.parts.0.text')
-                ?? 'Xin lỗi, mình chưa hiểu rõ câu hỏi của bạn.';
+            $text = trim((string) ($response->json('candidates.0.content.parts.0.text') ?? ''));
+            if ($text === '') {
+                return null;
+            }
 
-            return response()->json(['reply' => trim($reply)]);
+            return $prefix . $text;
         } catch (\Throwable $e) {
             Log::error('Gemini Chatbot Exception: ' . $e->getMessage());
-
-            return response()->json([
-                'reply' => 'Không thể kết nối tới trợ lý AI lúc này. Bạn vui lòng thử lại.'
-            ], 500);
+            return null;
         }
     }
 }
