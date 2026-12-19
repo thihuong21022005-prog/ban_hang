@@ -11,6 +11,47 @@
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
 
     <style>
+        /* Nút câu hỏi gợi ý nhanh (Quick Replies) */
+        .quick-replies {
+            display: flex;
+            gap: 6px;
+            padding: 8px 10px 4px;
+            overflow-x: auto;
+            white-space: nowrap;
+            background-color: #ffffff;
+            border-top: 1px solid #e2e8f0;
+        }
+        .quick-replies::-webkit-scrollbar {
+            display: none;
+        }
+        .quick-reply-btn {
+            border: 1px solid #c7d2fe;
+            background: #eef2ff;
+            color: #4338ca;
+            border-radius: 16px;
+            padding: 4px 10px;
+            font-size: 12px;
+            cursor: pointer;
+            transition: all 0.15s ease;
+            flex-shrink: 0;
+        }
+        .quick-reply-btn:hover {
+            background: #6366f1;
+            color: #ffffff;
+            border-color: #6366f1;
+        }
+
+        /* Phân biệt tin nhắn AI và Admin */
+        .ai-msg {
+            background-color: #eef2ff;
+            color: #1e293b;
+            border: 1px solid #c7d2fe;
+            border-radius: 14px 14px 14px 2px;
+            margin-right: 15%;
+            text-align: left;
+            white-space: pre-line;
+        }
+
         * {
             box-sizing: border-box;
             margin: 0;
@@ -362,6 +403,21 @@
                 <small class="text-muted">Đang tải lịch sử...</small>
             </div>
 
+            <div id="quick-replies" class="quick-replies">
+                <button type="button" class="quick-reply-btn" data-msg="Tư vấn giúp mình kích thước giường phù hợp">
+                    Kích thước giường
+                </button>
+                <button type="button" class="quick-reply-btn" data-msg="Shop hỗ trợ giao hàng và lắp đặt thế nào?">
+                    Phí & cách giao hàng
+                </button>
+                <button type="button" class="quick-reply-btn" data-msg="Shop hỗ trợ thanh toán COD hay MoMo?">
+                    Hình thức thanh toán
+                </button>
+                <button type="button" class="quick-reply-btn" data-msg="Kiểm tra giúp mình sản phẩm còn hàng không">
+                    Kiểm tra tồn kho
+                </button>
+            </div>
+
             <div class="card-footer bg-white border-top-0 p-2">
                 <div class="input-group">
                     <input type="text" id="chat-input" class="form-control rounded-start-3 border-end-0" placeholder="Nhập tin nhắn..." autocomplete="off">
@@ -409,7 +465,7 @@
             toggleBtn.classList.remove("d-none");
         };
 
-        // Load danh sách tin nhắn từ server
+       // Load danh sách tin nhắn từ server
         function loadMessages() {
             fetch("{{ route('chat.messages') }}")
                 .then(res => res.json())
@@ -420,11 +476,29 @@
                     } else {
                         messages.forEach(msg => {
                             const isMe = msg.sender_id == "{{ Auth::id() }}";
-                            html += `
-                                <div class="message-row ${isMe ? 'user-msg' : 'admin-msg'}">
-                                    <strong>${isMe ? 'Bạn' : 'Admin'}:</strong> ${msg.content}
-                                </div>
-                            `;
+                            const content = msg.content || "";
+                            const isAI = !isMe && content.startsWith("[Trợ lý AI");
+
+                            if (isMe) {
+                                html += `
+                                    <div class="message-row user-msg">
+                                        <strong>Bạn:</strong> ${content}
+                                    </div>
+                                `;
+                            } else if (isAI) {
+                                html += `
+                                    <div class="message-row ai-msg">
+                                        <strong class="text-primary"><i class="bi bi-robot me-1"></i>Trợ lý AI:</strong>
+                                        <div>${content.replace(/^\[Trợ lý AI[^\]]*\]\n?/, '')}</div>
+                                    </div>
+                                `;
+                            } else {
+                                html += `
+                                    <div class="message-row admin-msg">
+                                        <strong>Admin:</strong> ${content}
+                                    </div>
+                                `;
+                            }
                         });
                     }
                     chatBox.innerHTML = html;
@@ -464,6 +538,15 @@
                 sendBtn.disabled = false;
             });
         }
+
+        // Sự kiện bấm nút gợi ý nhanh -> tự điền và gửi luôn
+        document.querySelectorAll('.quick-reply-btn').forEach(btn => {
+            btn.addEventListener('click', function() {
+                if (input.disabled) return;
+                input.value = this.dataset.msg;
+                sendMessage();
+            });
+        });
 
         sendBtn.onclick = sendMessage;
         input.addEventListener("keypress", function(e) {
