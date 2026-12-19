@@ -1,29 +1,41 @@
-<div id="ai-chatbot-wrapper" style="position: fixed; bottom: 20px; right: 20px; z-index: 9999; font-family: sans-serif;">
-    <div id="ai-chat-box" style="display: none; width: 340px; height: 460px; background: #fff; border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,0.18); flex-direction: column; overflow: hidden; margin-bottom: 12px; border: 1px solid #e5e7eb;">
-        <div style="background: #2e2968; color: #fff; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center;">
-            <span style="font-weight: 600;">Trợ lý AI • Shop Giường - Tủ</span>
-            <button type="button" id="ai-chat-close" style="background: none; border: none; color: #fff; font-size: 18px; cursor: pointer;">×</button>
+<div id="ai-chatbot-wrapper"
+     style="position: fixed; bottom: {{ auth()->check() ? '95px' : '25px' }}; right: 25px; z-index: 9998; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;">
+
+    <!-- Khung chat AI -->
+    <div id="ai-chat-box"
+         style="display: none; width: 340px; height: 450px; background: #fff; border-radius: 16px; box-shadow: 0 12px 30px rgba(0,0,0,0.18); flex-direction: column; overflow: hidden; margin-bottom: 12px; border: 1px solid #e2e8f0;">
+        <div style="background: #232057; color: #fff; padding: 13px 16px; display: flex; justify-content: space-between; align-items: center;">
+            <span style="font-weight: 600; font-size: 0.95rem;">
+                <i class="bi bi-stars me-1 text-warning"></i> Trợ lý AI • Shop Giường - Tủ
+            </span>
+            <button type="button" id="ai-chat-close"
+                    style="background: rgba(255,255,255,0.15); border: none; color: #fff; width: 26px; height: 26px; border-radius: 50%; cursor: pointer; font-weight: bold; line-height: 1;">
+                ✕
+            </button>
         </div>
 
-        <div id="ai-chat-messages" style="flex: 1; padding: 12px; overflow-y: auto; background: #f9fafb; display: flex; flex-direction: column; gap: 8px; font-size: 14px;">
-            <div style="align-self: flex-start; background: #eef2ff; color: #1f2937; padding: 8px 12px; border-radius: 10px; max-width: 85%;">
+        <div id="ai-chat-messages"
+             style="flex: 1; padding: 12px; overflow-y: auto; background: #f8fafc; display: flex; flex-direction: column; gap: 8px; font-size: 14px;">
+            <div style="align-self: flex-start; background: #eef2ff; color: #1e293b; padding: 8px 12px; border-radius: 12px 12px 12px 2px; max-width: 85%;">
                 Xin chào! Mình là trợ lý AI. Bạn cần tư vấn giường, tủ hay hỏi giá sản phẩm nào ạ?
             </div>
         </div>
 
-        <form id="ai-chat-form" style="display: flex; border-top: 1px solid #e5e7eb; padding: 8px; gap: 6px; background: #fff;">
-            <input type="text" id="ai-chat-input" placeholder="Nhập câu hỏi..." autocomplete="off"
-                   style="flex: 1; padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 8px; outline: none; font-size: 14px;">
+        <form id="ai-chat-form"
+              style="display: flex; border-top: 1px solid #e2e8f0; padding: 8px; gap: 6px; background: #fff;">
+            <input type="text" id="ai-chat-input" placeholder="Hỏi về sản phẩm, giá, giao hàng..." autocomplete="off"
+                   style="flex: 1; padding: 8px 12px; border: 1px solid #cbd5e1; border-radius: 10px; outline: none; font-size: 14px;">
             <button type="submit" id="ai-chat-send"
-                    style="background: #4f46e5; color: #fff; border: none; padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 600;">
-                Gửi
+                    style="background: #6366f1; color: #fff; border: none; padding: 8px 14px; border-radius: 10px; cursor: pointer; font-weight: 600;">
+                <i class="bi bi-send-fill"></i>
             </button>
         </form>
     </div>
 
-    <button type="button" id="ai-chat-toggle"
-            style="margin-left: auto; display: flex; align-items: center; gap: 8px; background: #4f46e5; color: #fff; border: none; padding: 12px 18px; border-radius: 999px; box-shadow: 0 4px 14px rgba(79,70,229,0.4); cursor: pointer; font-weight: 600;">
-        💬 Hỏi AI
+    <!-- Nút mở Chatbot AI -->
+    <button type="button" id="ai-chat-toggle" title="Hỏi trợ lý AI"
+            style="margin-left: auto; display: flex; align-items: center; gap: 8px; background: linear-gradient(135deg, #818cf8, #6366f1); color: #fff; border: none; padding: 11px 18px; border-radius: 999px; box-shadow: 0 8px 20px rgba(99,102,241,0.4); cursor: pointer; font-weight: 600; font-size: 0.9rem;">
+        <i class="bi bi-stars"></i> Hỏi AI
     </button>
 </div>
 
@@ -37,22 +49,33 @@
     const messages  = document.getElementById('ai-chat-messages');
     const sendBtn   = document.getElementById('ai-chat-send');
 
+    function closeLivechatIfOpen() {
+        const livechatPopup = document.getElementById('chat-popup');
+        const livechatToggle = document.getElementById('chat-toggle');
+        if (livechatPopup && !livechatPopup.classList.contains('d-none')) {
+            livechatPopup.classList.add('d-none');
+            if (livechatToggle) livechatToggle.classList.remove('d-none');
+        }
+    }
+
     function appendMessage(text, isUser) {
         const bubble = document.createElement('div');
         bubble.textContent = text;
         bubble.style.padding = '8px 12px';
-        bubble.style.borderRadius = '10px';
         bubble.style.maxWidth = '85%';
         bubble.style.whiteSpace = 'pre-wrap';
-        bubble.style.lineHeight = '1.4';
+        bubble.style.lineHeight = '1.45';
+        bubble.style.wordBreak = 'break-word';
         if (isUser) {
             bubble.style.alignSelf = 'flex-end';
-            bubble.style.background = '#4f46e5';
+            bubble.style.background = '#6366f1';
             bubble.style.color = '#fff';
+            bubble.style.borderRadius = '12px 12px 2px 12px';
         } else {
             bubble.style.alignSelf = 'flex-start';
             bubble.style.background = '#eef2ff';
-            bubble.style.color = '#1f2937';
+            bubble.style.color = '#1e293b';
+            bubble.style.borderRadius = '12px 12px 12px 2px';
         }
         messages.appendChild(bubble);
         messages.scrollTop = messages.scrollHeight;
@@ -60,12 +83,27 @@
     }
 
     toggleBtn.addEventListener('click', () => {
-        chatBox.style.display = chatBox.style.display === 'none' ? 'flex' : 'none';
-        if (chatBox.style.display === 'flex') input.focus();
+        const isHidden = chatBox.style.display === 'none';
+        chatBox.style.display = isHidden ? 'flex' : 'none';
+        if (isHidden) {
+            closeLivechatIfOpen();
+            input.focus();
+        }
     });
 
     closeBtn.addEventListener('click', () => {
         chatBox.style.display = 'none';
+    });
+
+    // Tự đóng khung AI khi người dùng bấm mở Livechat
+    const livechatToggle = document.getElementById('chat-toggle');
+    const sidebarChatBtn = document.getElementById('sidebar-chat-trigger');
+    [livechatToggle, sidebarChatBtn].forEach(el => {
+        if (el) {
+            el.addEventListener('click', () => {
+                chatBox.style.display = 'none';
+            });
+        }
     });
 
     form.addEventListener('submit', async (e) => {
@@ -79,12 +117,13 @@
         const loading = appendMessage('Đang suy nghĩ...', false);
 
         try {
+            const csrfToken = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '{{ csrf_token() }}';
             const res = await fetch('{{ route("chatbot.ask") }}', {
                 method: 'POST',
                 headers: {
                     'Content-Type': 'application/json',
                     'Accept': 'application/json',
-                    'X-CSRF-TOKEN': '{{ csrf_token() }}',
+                    'X-CSRF-TOKEN': csrfToken,
                 },
                 body: JSON.stringify({ message: text }),
             });
