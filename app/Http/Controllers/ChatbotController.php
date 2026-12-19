@@ -16,7 +16,7 @@ class ChatbotController extends Controller
         ]);
 
         $apiKey = env('GEMINI_API_KEY');
-        $model  = env('GEMINI_MODEL', 'gemini-4-hydrogen');
+        $model  = env('GEMINI_MODEL', 'gemini-3.5-flash-lite');
 
         if (empty($apiKey)) {
             return response()->json([
@@ -24,21 +24,80 @@ class ChatbotController extends Controller
             ], 500);
         }
 
-        // Lấy danh sách sản phẩm thật từ TiDB Cloud để AI tư vấn chính xác
-        $products = Furniture::select('id', 'name', 'price', 'quantity')
+        // Lấy danh sách sản phẩm kèm phân loại (kích thước), màu sắc, mô tả
+        $products = Furniture::with(['variants', 'colors', 'category'])
+            ->select('id', 'category_id', 'name', 'price', 'quantity', 'description')
             ->limit(30)
             ->get()
             ->map(function ($item) {
                 $price = number_format((float) $item->price, 0, ',', '.');
                 $stock = (int) ($item->quantity ?? 0);
-                return "- {$item->name} | Giá: {$price} đ | Tồn kho: {$stock}";
+                $line  = "- {$item->name} | Giá: {$price} đ | Tồn kho: {$stock}";
+
+                if ($item->category && !empty($item->category->name)) {
+                    $line .= " | Danh mục: {$item->category->name}";
+                }
+
+                // Lấy kích thước / phân loại từ bảng variants
+                if ($item->variants && $item->variants->isNotEmpty()) {
+                    $variantTexts = $item->variants->map(function ($v) {
+                        $label = $v->size
+                            ?? $v->name
+                            ?? $v->label
+                            ?? $v->dimension
+                            ?? $v->type
+                            ?? $v->value
+                            ?? $v->title
+                            ?? null;
+
+                        if (!$label) {
+                            return null;
+                        }
+
+                        $parts = [$label];
+                        if (isset($v->price) && (float) $v->price > 0) {
+                            $parts[] = number_format((float) $v->price, 0, ',', '.') . ' đ';
+                        }
+                        if (isset($v->quantity)) {
+                            $parts[] = 'SL: ' . (int) $v->quantity;
+                        } elseif (isset($v->stock)) {
+                            $parts[] = 'SL: ' . (int) $v->stock;
+                        }
+
+                        return implode(' - ', $parts);
+                    })->filter()->values();
+
+                    if ($variantTexts->isNotEmpty()) {
+                        $line .= ' | Kích thước/Phân loại: ' . $variantTexts->implode(', ');
+                    }
+                }
+
+                // Lấy màu sắc nếu có
+                if ($item->colors && $item->colors->isNotEmpty()) {
+                    $colorTexts = $item->colors->map(function ($c) {
+                        return $c->name ?? $c->color_name ?? $c->color ?? null;
+                    })->filter()->values();
+
+                    if ($colorTexts->isNotEmpty()) {
+                        $line .= ' | Màu sắc: ' . $colorTexts->implode(', ');
+                    }
+                }
+
+                // Lấy mô tả ngắn nếu có
+                if (!empty($item->description)) {
+                    $desc = trim(preg_replace('/\s+/', ' ', strip_tags($item->description)));
+                    $line .= ' | Mô tả: ' . mb_substr($desc, 0, 120);
+                }
+
+                return $line;
             })
             ->implode("\n");
 
         $systemPrompt = <<<PROMPT
 Bạn là trợ lý tư vấn bán hàng thân thiện của "Shop Giường - Tủ" (hệ thống bán đồ nội thất).
 Hãy trả lời ngắn gọn, lịch sự, tự nhiên bằng tiếng Việt.
-Chỉ tư vấn dựa trên danh sách sản phẩm thực tế dưới đây, không tự bịa giá hoặc sản phẩm không có:
+KHÔNG dùng ký tự định dạng Markdown như ** hay ## trong câu trả lời, chỉ viết văn bản thuần dễ đọc.
+Chỉ tư vấn dựa trên danh sách sản phẩm thực tế dưới đây, không tự bịa giá, kích thước hoặc sản phẩm không có. Khi khách hỏi về kích thước hoặc phân loại, hãy liệt kê chính xác các kích thước có sẵn của sản phẩm đó:
 
 {$products}
 
